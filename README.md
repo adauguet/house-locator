@@ -52,15 +52,35 @@ The store is a GeoPackage with layers `commune`, `parcelles`, `batiments_cadastr
 atomic: the store exists only once every layer is written. Set `HOUSE_LOCATOR_DATA` to move
 the data directory.
 
+## Photo attributes (phase 3)
+
+```sh
+brew install ollama && ollama serve &
+ollama pull qwen3-vl:8b                      # ~6 GB, one-off
+uv run house-locator describe photos/*.jpg --out case/attributes.json --facts facts.json
+```
+
+`describe` sends the photos to a local vision-language model and fills the `HouseAttributes`
+schema (storeys, roof form/material/colour, walls, shutters, pool, garage, garden, fence,
+footprint shape, frontage, visible text, landmarks, per-field confidence). It runs two passes:
+a free-text surveyor description, then the JSON constrained to the schema with every field
+required. `--facts` is a JSON object of known facts that override the model, e.g.
+`{"pool": true, "storeys": 2}`. Pick another model with `--model ollama:qwen3-vl:32b` or the
+`HOUSE_LOCATOR_VLM` variable; the backend interface is in `vlm.py` so a paid API can be added.
+
+On the 8B model a single photo takes about a minute on an M-series Mac. It gets storeys, roof
+form, colours, text and setting right on the test photos, but is unreliable on garage and
+shutters and sometimes contradicts its own description. The evaluation harness (phase 7) is
+where to measure that properly; a larger model is the first thing to try if it matters.
+
 ## Plan
 
 1. **Ingestion** (done): per-commune store from the sources above.
 2. **Candidate search** (done): filter parcels on approximate plot area (tolerance) and presence
    of a building. Grouping of adjacent parcels to match the summed area is an optional
    fallback, used only when the single-parcel search returns nothing.
-3. **Photo attributes**: a local vision-language model (Ollama / MLX) fills a fixed schema from
-   the ground photos: storeys, roof form/colour/material, pool, garage, garden, fence, shape.
-   The model is behind an interface so a paid API can replace it.
+3. **Photo attributes** (done): a local vision-language model (Ollama, Qwen3-VL) fills a fixed
+   schema from the ground photos. The model is behind an interface so a paid API can replace it.
 4. **Candidate attributes**: the same schema computed from BD TOPO and BD ORTHO crops with
    classical computer vision (pool colour threshold, roof colour stats, vegetation fraction).
 5. **Scoring**: per-field comparison with tolerances and weights, ranked GeoJSON and a report.

@@ -34,24 +34,51 @@ class OllamaVLM:
         self.name = f"ollama:{model}"
 
     def extract(self, images: list[Path], prompt: str, schema: type[T]) -> T:
+        """Two passes: a free-text description first (small models reason better in prose),
+        then the JSON, constrained by the schema with every field required so nothing is
+        silently skipped."""
+        imgs = [encode_image(p) for p in images]
+        description = self._chat(
+            [{"role": "user", "content": DESCRIBE_FIRST, "images": imgs}], fmt=None
+        )
+        messages = [
+            {"role": "user", "content": DESCRIBE_FIRST, "images": imgs},
+            {"role": "assistant", "content": description},
+            {"role": "user", "content": prompt},
+        ]
+        content = self._chat(messages, fmt=_all_required(schema.model_json_schema()))
+        return schema.model_validate(json.loads(content))
+
+    def _chat(self, messages: list[dict], fmt: dict | None) -> str:
         body = {
             "model": self.model,
             "stream": False,
-            "format": schema.model_json_schema(),
             "options": {"temperature": 0},
-            "messages": [
-                {
-                    "role": "user",
-                    "content": prompt,
-                    "images": [encode_image(p) for p in images],
-                }
-            ],
+            "messages": messages,
         }
+        if fmt is not None:
+            body["format"] = fmt
         with httpx.Client(timeout=self.timeout) as c:
             r = c.post(f"{self.host}/api/chat", json=body)
             r.raise_for_status()
-        content = r.json()["message"]["content"]
-        return schema.model_validate(json.loads(content))
+        return r.json()["message"]["content"]
+
+
+DESCRIBE_FIRST = """Describe this property in detail, as an expert surveyor would: building type
+(detached, semi-detached, terraced, apartment), number of above-ground storeys, roof form
+and material and colour, wall material and colour, shutters and their colour, garage,
+pool, outbuildings, garden surface, trees, fence or wall at the street, the plan shape you
+infer from the volumes, the approximate width of the main facade in metres, slope of the
+ground, any readable text (house numbers, street signs, plates), and anything in the
+background that could help locate it (church tower, hills, water, pylons, distinctive
+neighbours). Be concrete and say explicitly when something is not visible."""
+
+
+def _all_required(schema: dict) -> dict:
+    """Mark every top-level property required so the model emits each field explicitly."""
+    schema = dict(schema)
+    schema["required"] = list(schema.get("properties", {}).keys())
+    return schema
 
 
 def get_vlm(spec: str | None = None) -> VLM:
