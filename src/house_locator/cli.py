@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import typer
+from PIL import Image
 from rich.console import Console
 from rich.table import Table
 
@@ -243,6 +244,108 @@ def crops(
         console.print(f"{c['parcel_ids']}: {a.model_dump_json(exclude_none=True)}")
         console.print(f"[dim]{path}[/dim]")
     del imagery
+
+
+@app.command()
+def sketch(
+    plan: Path = typer.Argument(..., help="Roof plan JSON (see sketch.RoofPlan)"),
+    out: Path = typer.Option(Path("sketch.png"), help="Output PNG"),
+    m_per_px: float = typer.Option(0.07, help="Ground resolution of the rendering"),
+    rotation: float = typer.Option(0.0, help="Ridge rotation, degrees clockwise from east"),
+) -> None:
+    """Render the top-down roof-plan sketch described in a JSON file."""
+    from .sketch import RoofPlan, render
+
+    rp = RoofPlan.model_validate_json(plan.read_text())
+    img = render(rp, m_per_px, rotation)
+    bg = Image.new("RGBA", img.size, (30, 30, 30, 255))
+    bg.alpha_composite(img)
+    bg.convert("RGB").save(out)
+    console.print(f"[dim]wrote {out}[/dim]")
+
+
+@app.command()
+def compare(
+    insee: str = typer.Argument(..., help="INSEE commune code"),
+    plan: Path = typer.Option(..., "--plan", help="Roof plan JSON"),
+    parcel: list[str] = typer.Option([], "--parcel", help="Parcel id(s); repeatable"),
+    ranked: Path | None = typer.Option(None, help="Ranked GeoJSON from `rank`"),
+    top: int = typer.Option(20, help="How many of the ranked candidates to sheet"),
+    out: Path = typer.Option(Path("compare"), help="Output directory"),
+) -> None:
+    """Contact sheets: candidate orthophoto beside the sketch rotated to the building axis."""
+    import geopandas as gpd
+
+    from .compare import sheet
+    from .sketch import RoofPlan
+
+    rp = RoofPlan.model_validate_json(plan.read_text())
+    store = CommuneStore(insee)
+    ids = list(parcel)
+    if ranked is not None:
+        g = gpd.read_file(ranked)
+        ids += [p for p in g["parcel_ids"].head(top) if p not in ids]
+    for i, pid in enumerate(ids, 1):
+        path = sheet(store, pid, rp, out / f"{i:02d}_{pid.replace(',', '+')}.png")
+        console.print(f"[dim]{path}[/dim]")
+
+
+@app.command()
+def scan(
+    insee: str = typer.Argument(..., help="INSEE commune code"),
+    out: Path = typer.Option(Path("scan"), help="Output directory"),
+    plot_min: float = typer.Option(0, help="Min plot area m²"),
+    plot_max: float = typer.Option(1e9, help="Max plot area m²"),
+    long_min: float = typer.Option(0, help="Main building: min long side m"),
+    long_max: float = typer.Option(1e9, help="Main building: max long side m"),
+    short_min: float = typer.Option(0, help="Main building: min short side m"),
+    short_max: float = typer.Option(1e9, help="Main building: max short side m"),
+    area_min: float = typer.Option(0, help="Main building: min footprint m²"),
+    area_max: float = typer.Option(1e9, help="Main building: max footprint m²"),
+    window: float = typer.Option(44.0, help="Thumbnail window in metres"),
+) -> None:
+    """Thumbnail grids of every built parcel passing simple geometric filters."""
+    import math
+
+    import shapely
+
+    from .mosaic import mosaic
+    from .parcels import assign_to_parcels
+
+    store = CommuneStore(insee)
+    parcels = store.read_layer("parcelles")
+    cad = store.read_layer("batiments_cadastre")
+    cad = cad[cad["type"] == "01"].reset_index(drop=True)
+    cad["parcel_id"] = assign_to_parcels(parcels[["id", "geometry"]], cad)["parcel_id"].reindex(
+        cad.index
+    )
+    main = (
+        cad.sort_values("area_m2", ascending=False)
+        .drop_duplicates("parcel_id")
+        .set_index("parcel_id")
+    )
+    items = []
+    for _, r in parcels.iterrows():
+        pid = r["id"]
+        if pid not in main.index:
+            continue
+        plot_area = r["contenance"] if r["contenance"] and r["contenance"] > 0 else r.geometry.area
+        if not (plot_min <= plot_area <= plot_max):
+            continue
+        g = main.loc[pid].geometry
+        if not (area_min <= g.area <= area_max):
+            continue
+        rect = shapely.minimum_rotated_rectangle(g)
+        xs, ys = rect.exterior.coords.xy
+        a = math.hypot(xs[1] - xs[0], ys[1] - ys[0])
+        b = math.hypot(xs[2] - xs[1], ys[2] - ys[1])
+        lo, hi = min(a, b), max(a, b)
+        if not (long_min <= hi <= long_max and short_min <= lo <= short_max):
+            continue
+        items.append((f"{pid[-6:]} {plot_area:.0f}m2 {hi:.0f}x{lo:.0f}", r.geometry, g))
+    console.print(f"[dim]{len(items)} parcels pass the filters[/dim]")
+    for p in mosaic(items, out, window_m=window):
+        console.print(f"[dim]{p}[/dim]")
 
 
 def _fmt(v: float | None, spec: str) -> str:
