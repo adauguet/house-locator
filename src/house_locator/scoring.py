@@ -21,7 +21,14 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     "pool": 2.0,
     "outbuildings": 1.0,
     "terrain": 0.5,
+    "roof_colour": 1.5,
+    "garden": 1.0,
+    "trees": 1.0,
 }
+
+# Seen from above in BD ORTHO, terracotta tiles read as brown or beige rather than red.
+COLOUR_GROUPS = [{"red", "orange", "brown", "beige"}, {"grey", "black"}, {"white", "beige"}]
+TREE_ORDER = {"none": 0, "few": 1, "many": 2}
 
 TILE_GROUP = {"tile_canal", "tile_flat", "tile_other"}
 ANGULAR = {"L", "T", "U"}
@@ -125,6 +132,29 @@ def sim_exact(p: str, c: str) -> float:
     return 1.0 if p == c else 0.0
 
 
+def sim_colour(p: str, c: str) -> float:
+    if p == c:
+        return 1.0
+    if any({p, c} <= g for g in COLOUR_GROUPS):
+        return 0.6
+    return 0.0
+
+
+def sim_garden(p: str, c: str) -> float:
+    if p == c:
+        return 1.0
+    if "mixed" in (p, c):
+        return 0.5
+    if {p, c} <= {"gravel", "paved"}:
+        return 0.6  # both read as bare, bright ground from above
+    return 0.0
+
+
+def sim_trees(p: str, c: str) -> float:
+    d = abs(TREE_ORDER[p] - TREE_ORDER[c])
+    return 1.0 if d == 0 else 0.5 if d == 1 else 0.0
+
+
 COMPARATORS = {
     "storeys": sim_storeys,
     "building_type": sim_building_type,
@@ -134,4 +164,7 @@ COMPARATORS = {
     "pool": sim_bool,
     "outbuildings": sim_count,
     "terrain": sim_exact,
+    "roof_colour": sim_colour,
+    "garden": sim_garden,
+    "trees": sim_trees,
 }

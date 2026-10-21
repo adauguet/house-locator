@@ -100,8 +100,31 @@ neutral. `coverage` is the share of total weight actually used. Weights live in
 `scoring.DEFAULT_WEIGHTS`. The Markdown report lists the per-field comparison and links each
 candidate on Géoportail and Google satellite view.
 
-Fields only visible from imagery (roof colour, pool, garden, trees, fence, walls, shutters)
-stay unknown on the candidate side until phase 4 fills them.
+## Imagery features (phase 4)
+
+`rank` fetches a BD ORTHO crop per candidate (zoom 19, about 0.2 m/px, tiles cached under
+`data/tiles/`) and computes, with plain thresholds, no model:
+
+| field | method |
+| --- | --- |
+| pool | compact patch of saturated cyan/blue on the ground (buildings masked out), 6–200 m² |
+| roof_colour | median colour of the main building's eroded roof mask, classified in HSV; orthophotos are desaturated so terracotta reads as brown/beige, and the scorer treats red/orange/brown/beige as one group |
+| garden | vegetation fraction of the ground: lawn ≥ 50%, paved < 15%, mixed between |
+| trees | fraction of shaded (dark) vegetation: many ≥ 20%, few ≥ 4% |
+
+Vegetation = excess-green index or a green hue in HSV, the latter to catch dark canopy.
+`--no-imagery` skips this. 584 candidates on Valence take about 2 minutes cold, seconds once
+tiles are cached. On a sample of six Valence candidates every pool detection was a real pool,
+including above-ground ones, and a neighbour's pool outside the plot was ignored.
+
+```sh
+uv run house-locator crops 26027 26027000AA0001 26027000AA0001,26027000AA0001 --out crops/
+```
+
+`crops` is the debugging view: the orthophoto with the plot (yellow), buildings (red), main
+building (magenta), vegetation (green) and pool (blue) masks, plus the computed features.
+
+Fields still unknown on the candidate side: fence, walls, shutters (not visible from above).
 
 ## Plan
 
@@ -111,10 +134,10 @@ stay unknown on the candidate side until phase 4 fills them.
    fallback, used only when the single-parcel search returns nothing.
 3. **Photo attributes** (done): a local vision-language model (Ollama, Qwen3-VL) fills a fixed
    schema from the ground photos. The model is behind an interface so a paid API can replace it.
-4. **Candidate attributes**: the same schema computed from BD TOPO and BD ORTHO crops with
-   classical computer vision (pool colour threshold, roof colour stats, vegetation fraction).
-5. **Scoring** (done, without the imagery fields): per-field comparison with tolerances and
-   weights, ranked GeoJSON and a Markdown report.
+4. **Candidate attributes** (done): pool, roof colour, garden and trees from BD ORTHO crops
+   with classical computer vision; the rest from BD TOPO and the cadastre (phase 5).
+5. **Scoring** (done): per-field comparison with tolerances and weights, ranked GeoJSON and
+   a Markdown report.
 6. **Verification**: contact sheets for the top candidates and a VLM comparative re-rank.
 7. **Evaluation**: a benchmark of known houses to tune weights.
 

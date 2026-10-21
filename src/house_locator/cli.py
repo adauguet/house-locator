@@ -146,6 +146,7 @@ def rank(
     out: Path | None = typer.Option(None, help="Ranked candidates as GeoJSON (WGS84)"),
     report: Path | None = typer.Option(None, help="Markdown report with per-field scores"),
     limit: int = typer.Option(20, help="Rows to print / include in the report"),
+    imagery: bool = typer.Option(True, help="Fetch BD ORTHO crops for pool/roof/garden"),
 ) -> None:
     """Score and rank candidates against photo attributes."""
     store = CommuneStore(insee)
@@ -179,6 +180,10 @@ def rank(
             _str(r["c_roof_material"]),
             _str(r["c_footprint_shape"]),
             _fmt(r["c_frontage_m"], ".0f"),
+            "" if r["c_pool"] is None else ("yes" if r["c_pool"] else "no"),
+            _str(r["c_roof_colour"]),
+            _str(r["c_garden"]),
+            _str(r["c_trees"]),
             r["parcel_ids"],
         )
     console.print(t)
@@ -188,6 +193,36 @@ def rank(
     if report is not None:
         write_report(report, insee, q, photo, cands, scores, limit)
         console.print(f"[dim]wrote {report}[/dim]")
+
+
+@app.command()
+def crops(
+    insee: str = typer.Argument(..., help="INSEE commune code"),
+    parcel: list[str] = typer.Argument(..., help="Parcel id(s); join a group with commas"),
+    out: Path = typer.Option(Path("crops"), help="Directory for the PNGs"),
+) -> None:
+    """Debug: save the BD ORTHO crop of given parcels with masks and the imagery features."""
+    import geopandas as gpd
+
+    from . import candidate_attrs, imagery
+    from .debug import save_crop
+
+    store = CommuneStore(insee)
+    parcels = store.read_layer("parcelles").set_index("id")
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for pid in parcel:
+        ids = pid.split(",")
+        geom = parcels.loc[ids].geometry.union_all()
+        rows.append({"parcel_ids": pid, "geometry": geom})
+    cands = gpd.GeoDataFrame(rows, geometry="geometry", crs=parcels.crs)
+    attrs = candidate_attrs.compute(store, cands, use_imagery=True)
+    for (_, c), a in zip(cands.iterrows(), attrs, strict=True):
+        path = out / f"{c['parcel_ids'].replace(',', '+')}.png"
+        save_crop(store, c.geometry, c["parcel_ids"], path)
+        console.print(f"{c['parcel_ids']}: {a.model_dump_json(exclude_none=True)}")
+        console.print(f"[dim]{path}[/dim]")
+    del imagery
 
 
 def _fmt(v: float | None, spec: str) -> str:

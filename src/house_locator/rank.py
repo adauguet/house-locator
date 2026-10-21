@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import geopandas as gpd
@@ -20,17 +21,30 @@ def rank(
     query: SearchQuery,
     photo: HouseAttributes,
     weights: dict[str, float] | None = None,
+    *,
+    use_imagery: bool = True,
+    progress: Callable[[int, int], None] | None = None,
 ) -> tuple[gpd.GeoDataFrame, list[Score]]:
     """Candidates sorted by score, with the per-field detail for each row."""
     cands = search(store, query)
     if len(cands) == 0:
         return cands, []
-    attrs = candidate_attrs.compute(store, cands)
+    attrs = candidate_attrs.compute(store, cands, use_imagery=use_imagery, progress=progress)
     scores = [score(photo, a, weights) for a in attrs]
     cands = cands.copy()
     cands["score"] = [s.total for s in scores]
     cands["coverage"] = [s.coverage for s in scores]
-    for col in ("building_type", "storeys", "roof_material", "footprint_shape", "frontage_m"):
+    for col in (
+        "building_type",
+        "storeys",
+        "roof_material",
+        "footprint_shape",
+        "frontage_m",
+        "pool",
+        "roof_colour",
+        "garden",
+        "trees",
+    ):
         cands[f"c_{col}"] = [getattr(a, col) for a in attrs]
     order = cands.sort_values(["score", "coverage"], ascending=False).index
     cands = cands.loc[order].reset_index(drop=True)

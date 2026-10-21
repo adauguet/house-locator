@@ -7,6 +7,7 @@ until phase 4 fills them; the scorer skips fields unknown on either side.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 
 import geopandas as gpd
 import numpy as np
@@ -14,7 +15,8 @@ import pandas as pd
 import shapely
 from pydantic import BaseModel
 
-from .attributes import BuildingType, RoofMaterial, Shape, Terrain
+from . import imagery, ortho
+from .attributes import BuildingType, Colour, Garden, RoofMaterial, Shape, Terrain, Trees
 from .parcels import assign_to_parcels
 from .store import CommuneStore
 
@@ -31,7 +33,13 @@ class CandidateAttributes(BaseModel):
     frontage_m: float | None = None
     outbuildings: int | None = None
     terrain: Terrain | None = None
+    # imagery (phase 4)
     pool: bool | None = None
+    roof_colour: Colour | None = None
+    garden: Garden | None = None
+    trees: Trees | None = None
+    pool_area_m2: float | None = None
+    vegetation_fraction: float | None = None
     # provenance, for the report
     main_building_area: float | None = None
     height_m: float | None = None
@@ -92,8 +100,17 @@ def _rect_sides(rect: shapely.Polygon) -> tuple[float, float]:
     return a, b
 
 
-def compute(store: CommuneStore, candidates: gpd.GeoDataFrame) -> list[CandidateAttributes]:
-    """One CandidateAttributes per candidate row, in order."""
+def compute(
+    store: CommuneStore,
+    candidates: gpd.GeoDataFrame,
+    *,
+    use_imagery: bool = False,
+    progress: Callable[[int, int], None] | None = None,
+) -> list[CandidateAttributes]:
+    """One CandidateAttributes per candidate row, in order.
+
+    With `use_imagery`, a BD ORTHO crop is fetched per candidate (cached tiles) and the
+    pool / roof colour / garden / trees fields are filled from it."""
     parcels = store.read_layer("parcelles")[["id", "geometry"]]
     cad = store.read_layer("batiments_cadastre")
     cad = cad[cad["type"] == "01"].reset_index(drop=True)
@@ -110,10 +127,11 @@ def compute(store: CommuneStore, candidates: gpd.GeoDataFrame) -> list[Candidate
 
     tree = shapely.STRtree(cad.geometry.values)
     out = []
-    for _, c in candidates.iterrows():
+    for i, (_, c) in enumerate(candidates.iterrows()):
         pids = set(c["parcel_ids"].split(","))
         mine = cad[cad["parcel_id"].isin(pids)]
         attrs = CandidateAttributes()
+        main = None
         if len(mine):
             main = mine.loc[mine["area_m2"].idxmax()]
             attrs.main_building_area = float(main["area_m2"])
@@ -133,8 +151,33 @@ def compute(store: CommuneStore, candidates: gpd.GeoDataFrame) -> list[Candidate
                 tb = t.loc[t["area_m2"].idxmax()]
                 _fill_from_topo(attrs, tb)
         attrs.building_type = _building_type(attrs)
+        if use_imagery:
+            _fill_from_imagery(
+                attrs,
+                c.geometry,
+                list(mine.geometry.values),
+                None if main is None else main.geometry,
+            )
         out.append(attrs)
+        if progress:
+            progress(i + 1, len(candidates))
     return out
+
+
+def _fill_from_imagery(
+    attrs: CandidateAttributes,
+    plot: shapely.Geometry,
+    buildings: list[shapely.Geometry],
+    main: shapely.Geometry | None,
+) -> None:
+    crop = ortho.crop(plot)
+    f = imagery.features(crop, plot, buildings, main)
+    attrs.pool = f.pool
+    attrs.pool_area_m2 = f.pool_area_m2 if f.pool else None
+    attrs.roof_colour = f.roof_colour
+    attrs.garden = f.garden
+    attrs.trees = f.trees
+    attrs.vegetation_fraction = f.vegetation_fraction
 
 
 def _fill_from_topo(attrs: CandidateAttributes, tb: pd.Series) -> None:

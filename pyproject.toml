@@ -15,6 +15,7 @@ dependencies = [
     "pyogrio>=0.13.0",
     "pyproj>=3.8.0",
     "rich>=15.0.0",
+    "scipy>=1.18.1",
     "shapely>=2.2.0",
     "typer>=0.27.3",
 ]
