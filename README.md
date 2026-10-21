@@ -27,7 +27,25 @@ uv sync
 uv run house-locator communes Barsac        # find the INSEE code
 uv run house-locator ingest 26027           # build the local store (data/communes/26027/)
 uv run house-locator info 26027
+uv run house-locator search 26027 --plot 850 --tol 0.15 --out candidates.geojson
 ```
+
+`search` returns parcels whose plot area is within tolerance and which carry a hard building
+of at least `--min-building` m² (default 30). Columns include building counts and areas from
+the cadastre and the max floor count and height from BD TOPO. Results are sorted by number of
+parcels, then by closeness to the target area.
+
+Adjacent-parcel grouping is a fallback, controlled by `--group`:
+
+- `auto` (default): single parcels first; if none, retry at double tolerance; if still none,
+  groups of 2, then 3, up to `--max-parcels`, stopping at the first stage with results.
+- `never`: single parcels only.
+- `always`: single parcels plus every group size, merged.
+
+Groups are connected sets sharing at least 2 m of boundary, must contain a parcel with a
+building, and are flagged `dvf_grouped` when the same parcels were sold together in a DVF
+mutation. Grouping multiplies candidates (Valence, 850 m² ±10%: 584 single parcels, about
+9,000 with groups of up to 3), which is why it is off by default.
 
 The store is a GeoPackage with layers `commune`, `parcelles`, `batiments_cadastre`,
 `batiments_bdtopo`, plus `dvf.parquet`. Raw downloads are cached under `raw/`. A build is
@@ -37,9 +55,9 @@ the data directory.
 ## Plan
 
 1. **Ingestion** (done): per-commune store from the sources above.
-2. **Candidate search**: filter parcels on approximate plot area (tolerance), presence of a
-   building, and hard constraints. Grouping of adjacent parcels to match the summed area is an
-   optional fallback, used only when the single-parcel search returns nothing or scores poorly.
+2. **Candidate search** (done): filter parcels on approximate plot area (tolerance) and presence
+   of a building. Grouping of adjacent parcels to match the summed area is an optional
+   fallback, used only when the single-parcel search returns nothing.
 3. **Photo attributes**: a local vision-language model (Ollama / MLX) fills a fixed schema from
    the ground photos: storeys, roof form/colour/material, pool, garage, garden, fence, shape.
    The model is behind an interface so a paid API can replace it.

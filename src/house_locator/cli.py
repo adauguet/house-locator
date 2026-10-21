@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import typer
 from rich.console import Console
 from rich.table import Table
 
+from .candidates import SearchQuery
+from .candidates import search as run_search
+from .config import CRS_WGS84
 from .ingest import ingest_commune
 from .sources.communes import search_communes
 from .store import CommuneStore
@@ -50,6 +55,63 @@ def communes(name: str = typer.Argument(..., help="Commune name to search")) -> 
     for c in search_communes(name):
         t.add_row(c.code, c.nom, c.departement, str(c.population or ""), f"{c.surface_ha or 0:.0f}")
     console.print(t)
+
+
+@app.command()
+def search(
+    insee: str = typer.Argument(..., help="INSEE commune code (must be ingested)"),
+    plot: float = typer.Option(..., "--plot", help="Approximate plot area in m²"),
+    tol: float = typer.Option(0.2, help="Relative tolerance on plot area (0.2 = ±20%)"),
+    min_building: float = typer.Option(30.0, help="Minimum hard-building footprint in m²"),
+    group: str = typer.Option(
+        "auto", help="Adjacent-parcel grouping: auto (fallback when empty), never, always"
+    ),
+    max_parcels: int = typer.Option(3, help="Max parcels per group"),
+    out: Path | None = typer.Option(None, help="Write candidates as GeoJSON (WGS84)"),
+    limit: int = typer.Option(30, help="Rows to print"),
+) -> None:
+    """Find candidate properties matching an approximate plot area."""
+    store = CommuneStore(insee)
+    if not store.exists():
+        console.print(f"[red]No store for {insee}. Run: house-locator ingest {insee}[/red]")
+        raise typer.Exit(1)
+    if group not in ("auto", "never", "always"):
+        raise typer.BadParameter("group must be auto, never or always")
+    q = SearchQuery(
+        plot_area=plot,
+        tolerance=tol,
+        min_building_area=min_building,
+        group=group,  # type: ignore[arg-type]
+        max_parcels=max_parcels,
+    )
+    cands = run_search(store, q)
+    lo, hi = q.bounds
+    console.print(
+        f"[dim]{len(cands)} candidates for {plot:.0f} m² (range {lo:.0f}–{hi:.0f}), "
+        f"stages: {', '.join(cands['stage'].unique()) or 'none'}[/dim]"
+    )
+    t = Table("id", "plot m²", "Δ%", "bldg", "bldg m²", "max m²", "fl", "h", "stage", "parcels")
+    for _, r in cands.head(limit).iterrows():
+        t.add_row(
+            r["candidate_id"],
+            f"{r['plot_area']:.0f}",
+            f"{r['area_delta_pct']:+.0f}",
+            str(int(r["n_buildings"])),
+            f"{r['building_area']:.0f}",
+            f"{r['building_max_area']:.0f}",
+            _fmt(r["topo_etages_max"], ".0f"),
+            _fmt(r["topo_hauteur_max"], ".1f"),
+            r["stage"],
+            r["parcel_ids"],
+        )
+    console.print(t)
+    if out is not None:
+        cands.to_crs(CRS_WGS84).to_file(out, driver="GeoJSON")
+        console.print(f"[dim]wrote {out}[/dim]")
+
+
+def _fmt(v: float, spec: str) -> str:
+    return "" if v != v else format(v, spec)  # NaN-safe
 
 
 def _print_summary(store: CommuneStore) -> None:

@@ -15,8 +15,11 @@ def test_store_roundtrip(tmp_path, monkeypatch):
         geometry=[box(0, 0, 10, 10), box(20, 20, 30, 30)],
         crs="EPSG:2154",
     )
+    store.begin()
     store.write_layer("parcelles", gdf)
     store.write_dvf(pd.DataFrame({"id_mutation": ["m1", "m2", "m3"]}))
+    assert not store.exists()  # not published until commit
+    store.commit()
 
     assert store.exists()
     assert store.layers() == ["parcelles"]
