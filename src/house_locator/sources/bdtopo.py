@@ -29,6 +29,7 @@ KEEP = [
     "materiaux_de_la_toiture",
     "hauteur",
     "altitude_minimale_sol",
+    "altitude_maximale_sol",
     "altitude_maximale_toit",
     "origine_du_batiment",
     "identifiants_rnb",

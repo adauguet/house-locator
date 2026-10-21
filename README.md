@@ -73,6 +73,36 @@ form, colours, text and setting right on the test photos, but is unreliable on g
 shutters and sometimes contradicts its own description. The evaluation harness (phase 7) is
 where to measure that properly; a larger model is the first thing to try if it matters.
 
+## Ranking (phase 5)
+
+```sh
+uv run house-locator rank 26027 -a case/attributes.json --plot 850 --tol 0.15 \
+    --out case/ranked.geojson --report case/report.md
+```
+
+`rank` runs the candidate search, derives attributes for each candidate from the store, and
+scores them against the photo attributes. The candidate side needs no imagery:
+
+| field | derived from |
+| --- | --- |
+| storeys | BD TOPO floor count (levels including the ground floor), else height / 3.1 m |
+| building_type | apartment if BD TOPO counts 3+ dwellings; else detached / semi / terraced from hard buildings on other parcels touching the main building |
+| footprint_shape | main cadastre building outline: rectangularity and corner count after 1.5 m simplification; U vs T by number of notches |
+| frontage_m | long side of the main building's minimum rotated rectangle |
+| roof_material | BD TOPO roof code, first digit (tiles / slate / metal / concrete / other); the code list is read from the data, not an official table |
+| outbuildings | other hard buildings plus light structures on the property |
+| terrain | ground altitude range across the main BD TOPO building (needs a store ingested after phase 5) |
+
+Scoring: each field known on both sides gives a similarity in [0, 1] (exact match, partial
+credit for near misses such as ±1 storey or tile vs tile, relative error for frontage). The
+total is the mean weighted by field weight and photo confidence, so unknown fields are
+neutral. `coverage` is the share of total weight actually used. Weights live in
+`scoring.DEFAULT_WEIGHTS`. The Markdown report lists the per-field comparison and links each
+candidate on Géoportail and Google satellite view.
+
+Fields only visible from imagery (roof colour, pool, garden, trees, fence, walls, shutters)
+stay unknown on the candidate side until phase 4 fills them.
+
 ## Plan
 
 1. **Ingestion** (done): per-commune store from the sources above.
@@ -83,7 +113,8 @@ where to measure that properly; a larger model is the first thing to try if it m
    schema from the ground photos. The model is behind an interface so a paid API can replace it.
 4. **Candidate attributes**: the same schema computed from BD TOPO and BD ORTHO crops with
    classical computer vision (pool colour threshold, roof colour stats, vegetation fraction).
-5. **Scoring**: per-field comparison with tolerances and weights, ranked GeoJSON and a report.
+5. **Scoring** (done, without the imagery fields): per-field comparison with tolerances and
+   weights, ranked GeoJSON and a Markdown report.
 6. **Verification**: contact sheets for the top candidates and a VLM comparative re-rank.
 7. **Evaluation**: a benchmark of known houses to tune weights.
 

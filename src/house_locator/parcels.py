@@ -37,7 +37,7 @@ def enrich_parcels(store: CommuneStore) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame(parcels, geometry="geometry", crs=store.read_layer("commune").crs)
 
 
-def _assign(parcels: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame) -> pd.DataFrame:
+def assign_to_parcels(parcels: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame) -> pd.DataFrame:
     pts = buildings.copy()
     pts["geometry"] = pts.geometry.representative_point()
     target = parcels[["id", "geometry"]].rename(columns={"id": "parcel_id"})
@@ -46,7 +46,7 @@ def _assign(parcels: gpd.GeoDataFrame, buildings: gpd.GeoDataFrame) -> pd.DataFr
 
 
 def _cadastre_facts(parcels: gpd.GeoDataFrame, cad: gpd.GeoDataFrame) -> pd.DataFrame:
-    j = _assign(parcels, cad)
+    j = assign_to_parcels(parcels, cad)
     hard = j[j["type"] == "01"]
     light = j[j["type"] != "01"]
     out = pd.DataFrame(
@@ -61,7 +61,7 @@ def _cadastre_facts(parcels: gpd.GeoDataFrame, cad: gpd.GeoDataFrame) -> pd.Data
 
 
 def _bdtopo_facts(parcels: gpd.GeoDataFrame, topo: gpd.GeoDataFrame) -> pd.DataFrame:
-    j = _assign(parcels, topo)
+    j = assign_to_parcels(parcels, topo)
     g = j.groupby("parcel_id")
     out = pd.DataFrame(
         {

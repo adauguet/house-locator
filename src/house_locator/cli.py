@@ -8,11 +8,14 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
+from .attributes import HouseAttributes
 from .candidates import SearchQuery
 from .candidates import search as run_search
 from .config import CRS_WGS84
 from .describe import describe_photos, load_facts
 from .ingest import ingest_commune
+from .rank import export, write_report
+from .rank import rank as run_rank
 from .sources.communes import search_communes
 from .store import CommuneStore
 from .vlm import get_vlm
@@ -131,8 +134,68 @@ def describe(
     console.print_json(text)
 
 
-def _fmt(v: float, spec: str) -> str:
-    return "" if v != v else format(v, spec)  # NaN-safe
+@app.command()
+def rank(
+    insee: str = typer.Argument(..., help="INSEE commune code (must be ingested)"),
+    attributes: Path = typer.Option(..., "--attributes", "-a", help="JSON from `describe`"),
+    plot: float = typer.Option(..., "--plot", help="Approximate plot area in m²"),
+    tol: float = typer.Option(0.2, help="Relative tolerance on plot area"),
+    min_building: float = typer.Option(30.0, help="Minimum hard-building footprint in m²"),
+    group: str = typer.Option("auto", help="Adjacent-parcel grouping: auto, never, always"),
+    max_parcels: int = typer.Option(3, help="Max parcels per group"),
+    out: Path | None = typer.Option(None, help="Ranked candidates as GeoJSON (WGS84)"),
+    report: Path | None = typer.Option(None, help="Markdown report with per-field scores"),
+    limit: int = typer.Option(20, help="Rows to print / include in the report"),
+) -> None:
+    """Score and rank candidates against photo attributes."""
+    store = CommuneStore(insee)
+    if not store.exists():
+        console.print(f"[red]No store for {insee}. Run: house-locator ingest {insee}[/red]")
+        raise typer.Exit(1)
+    if group not in ("auto", "never", "always"):
+        raise typer.BadParameter("group must be auto, never or always")
+    photo = HouseAttributes.model_validate_json(attributes.read_text())
+    q = SearchQuery(
+        plot_area=plot,
+        tolerance=tol,
+        min_building_area=min_building,
+        group=group,  # type: ignore[arg-type]
+        max_parcels=max_parcels,
+    )
+    cands, scores = run_rank(store, q, photo)
+    console.print(f"[dim]{len(cands)} candidates scored[/dim]")
+    t = Table(
+        "#", "id", "score", "cov", "plot m²", "type", "fl", "roof", "shape", "front", "parcels"
+    )
+    for (_, r), s in list(zip(cands.iterrows(), scores, strict=True))[:limit]:
+        t.add_row(
+            str(r["rank"]),
+            r["candidate_id"],
+            f"{s.total:.2f}",
+            f"{s.coverage:.0%}",
+            f"{r['plot_area']:.0f}",
+            _str(r["c_building_type"]),
+            _fmt(r["c_storeys"], ".0f"),
+            _str(r["c_roof_material"]),
+            _str(r["c_footprint_shape"]),
+            _fmt(r["c_frontage_m"], ".0f"),
+            r["parcel_ids"],
+        )
+    console.print(t)
+    if out is not None:
+        export(cands, out)
+        console.print(f"[dim]wrote {out}[/dim]")
+    if report is not None:
+        write_report(report, insee, q, photo, cands, scores, limit)
+        console.print(f"[dim]wrote {report}[/dim]")
+
+
+def _fmt(v: float | None, spec: str) -> str:
+    return "" if v is None or v != v else format(v, spec)  # None/NaN-safe
+
+
+def _str(v: object) -> str:
+    return "" if v is None or v != v else str(v)
 
 
 def _print_summary(store: CommuneStore) -> None:
