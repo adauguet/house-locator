@@ -11,9 +11,11 @@ from rich.table import Table
 from .candidates import SearchQuery
 from .candidates import search as run_search
 from .config import CRS_WGS84
+from .describe import describe_photos, load_facts
 from .ingest import ingest_commune
 from .sources.communes import search_communes
 from .store import CommuneStore
+from .vlm import get_vlm
 
 app = typer.Typer(no_args_is_help=True, help="Locate a house from photos and open French geodata.")
 console = Console()
@@ -108,6 +110,25 @@ def search(
     if out is not None:
         cands.to_crs(CRS_WGS84).to_file(out, driver="GeoJSON")
         console.print(f"[dim]wrote {out}[/dim]")
+
+
+@app.command()
+def describe(
+    photos: list[Path] = typer.Argument(..., help="Photos of the house (jpg/png/heic)"),
+    out: Path | None = typer.Option(None, help="Write attributes JSON here"),
+    facts: Path | None = typer.Option(None, help="JSON of known facts that override the model"),
+    model: str | None = typer.Option(None, help="VLM spec, e.g. ollama:qwen3-vl:8b"),
+) -> None:
+    """Extract house attributes from photos with a local vision model."""
+    vlm = get_vlm(model)
+    console.print(f"[dim]{len(photos)} photo(s) -> {vlm.name}[/dim]")
+    attrs = describe_photos(photos, vlm, load_facts(facts))
+    text = attrs.model_dump_json(indent=2)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text)
+        console.print(f"[dim]wrote {out}[/dim]")
+    console.print_json(text)
 
 
 def _fmt(v: float, spec: str) -> str:

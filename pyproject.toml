@@ -9,6 +9,7 @@ dependencies = [
     "geopandas>=1.2.0",
     "httpx>=0.28.1",
     "pandas>=3.0.6",
+    "pillow>=13.0.0",
     "pyarrow>=26.0.0",
     "pydantic>=2.14.1",
     "pyogrio>=0.13.0",
