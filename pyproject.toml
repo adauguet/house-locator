@@ -1,0 +1,44 @@
+[project]
+name = "house-locator"
+version = "0.1.0"
+description = "Locate a house in a French commune from photos, using open geodata (cadastre, BD TOPO, BD ORTHO, DVF)."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "duckdb>=2.0.0",
+    "geopandas>=1.2.0",
+    "httpx>=0.28.1",
+    "pandas>=3.0.6",
+    "pyarrow>=26.0.0",
+    "pydantic>=2.14.1",
+    "pyogrio>=0.13.0",
+    "pyproj>=3.8.0",
+    "rich>=15.0.0",
+    "shapely>=2.2.0",
+    "typer>=0.27.3",
+]
+
+[project.scripts]
+house-locator = "house_locator.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "ruff>=0.17.1",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+extend-per-file-ignores = { "src/house_locator/cli.py" = ["B008"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["network: tests that hit live public endpoints"]

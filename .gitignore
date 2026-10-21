@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Data (downloaded, large, reproducible)
+data/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
