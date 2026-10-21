@@ -16,6 +16,7 @@ from .describe import describe_photos, load_facts
 from .ingest import ingest_commune
 from .rank import export, write_report
 from .rank import rank as run_rank
+from .scoring import Landmark
 from .sources.communes import search_communes
 from .store import CommuneStore
 from .vlm import get_vlm
@@ -138,7 +139,9 @@ def describe(
 def rank(
     insee: str = typer.Argument(..., help="INSEE commune code (must be ingested)"),
     attributes: Path = typer.Option(..., "--attributes", "-a", help="JSON from `describe`"),
-    plot: float = typer.Option(..., "--plot", help="Approximate plot area in m²"),
+    plot: float | None = typer.Option(
+        None, "--plot", help="Approximate plot area in m² (omit: no filter)"
+    ),
     tol: float = typer.Option(0.2, help="Relative tolerance on plot area"),
     min_building: float = typer.Option(30.0, help="Minimum hard-building footprint in m²"),
     group: str = typer.Option("auto", help="Adjacent-parcel grouping: auto, never, always"),
@@ -147,6 +150,9 @@ def rank(
     report: Path | None = typer.Option(None, help="Markdown report with per-field scores"),
     limit: int = typer.Option(20, help="Rows to print / include in the report"),
     imagery: bool = typer.Option(True, help="Fetch BD ORTHO crops for pool/roof/garden"),
+    near: list[str] = typer.Option(
+        [], help="Landmark the house is near: 'lat,lon[,radius_m]' (repeatable)"
+    ),
 ) -> None:
     """Score and rank candidates against photo attributes."""
     store = CommuneStore(insee)
@@ -163,11 +169,25 @@ def rank(
         group=group,  # type: ignore[arg-type]
         max_parcels=max_parcels,
     )
-    cands, scores = run_rank(store, q, photo)
+    landmarks = []
+    for spec in near:
+        parts = [float(x) for x in spec.split(",")]
+        if len(parts) not in (2, 3):
+            raise typer.BadParameter("--near expects lat,lon[,radius_m]")
+        landmarks.append(Landmark(parts[0], parts[1], *parts[2:]))
+    with console.status("scoring...") as status:
+        cands, scores = run_rank(
+            store,
+            q,
+            photo,
+            use_imagery=imagery,
+            landmarks=landmarks,
+            progress=lambda i, n: status.update(f"imagery {i}/{n}"),
+        )
     console.print(f"[dim]{len(cands)} candidates scored[/dim]")
-    t = Table(
-        "#", "id", "score", "cov", "plot m²", "type", "fl", "roof", "shape", "front", "parcels"
-    )
+    cols = ["#", "id", "score", "cov", "m²", "type", "fl", "roof", "shape", "front"]
+    cols += ["pool", "colour", "garden", "trees", "parcels"]
+    t = Table(*cols)
     for (_, r), s in list(zip(cands.iterrows(), scores, strict=True))[:limit]:
         t.add_row(
             str(r["rank"]),

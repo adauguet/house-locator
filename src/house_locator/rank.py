@@ -7,13 +7,17 @@ from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
+import pyproj
+import shapely
 
 from . import candidate_attrs
 from .attributes import HouseAttributes
 from .candidates import SearchQuery, search
 from .config import CRS_WGS84
-from .scoring import DEFAULT_WEIGHTS, Score, score
+from .scoring import DEFAULT_WEIGHTS, Landmark, Score, add_landmark, score
 from .store import CommuneStore
+
+_from_wgs84 = pyproj.Transformer.from_crs(CRS_WGS84, "EPSG:2154", always_xy=True)
 
 
 def rank(
@@ -23,6 +27,7 @@ def rank(
     weights: dict[str, float] | None = None,
     *,
     use_imagery: bool = True,
+    landmarks: list[Landmark] | None = None,
     progress: Callable[[int, int], None] | None = None,
 ) -> tuple[gpd.GeoDataFrame, list[Score]]:
     """Candidates sorted by score, with the per-field detail for each row."""
@@ -31,6 +36,13 @@ def rank(
         return cands, []
     attrs = candidate_attrs.compute(store, cands, use_imagery=use_imagery, progress=progress)
     scores = [score(photo, a, weights) for a in attrs]
+    total_w = sum((weights or DEFAULT_WEIGHTS).values())
+    for lm in landmarks or []:
+        x, y = _from_wgs84.transform(lm.lon, lm.lat)
+        dists = shapely.distance(cands.geometry.values, shapely.Point(x, y))
+        scores = [
+            add_landmark(sc, lm, float(d), total_w) for sc, d in zip(scores, dists, strict=True)
+        ]
     cands = cands.copy()
     cands["score"] = [s.total for s in scores]
     cands["coverage"] = [s.coverage for s in scores]
@@ -65,10 +77,12 @@ def write_report(
     lines = [f"# Candidates for commune {insee}", ""]
     lo, hi = query.bounds
     stages = ", ".join(cands["stage"].unique()) if len(cands) else "none"
-    lines.append(
-        f"Plot {query.plot_area:.0f} m² (range {lo:.0f}–{hi:.0f}), "
-        f"{len(cands)} candidates, stages: {stages}."
+    plot = (
+        "no plot filter"
+        if query.plot_area is None
+        else f"Plot {query.plot_area:.0f} m² (range {lo:.0f}–{hi:.0f})"
     )
+    lines.append(f"{plot}, {len(cands)} candidates, stages: {stages}.")
     lines.append("")
     lines.append("## Photo attributes")
     lines.append("")

@@ -50,6 +50,38 @@ class Score:
     fields: list[FieldScore] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Landmark:
+    """A point the house is believed to be near (e.g. a church tower seen in a photo)."""
+
+    lat: float
+    lon: float
+    radius_m: float = 800.0
+    weight: float = 2.0
+
+    def similarity(self, distance_m: float) -> float:
+        """1 inside the radius, fading to 0 at twice the radius."""
+        if distance_m <= self.radius_m:
+            return 1.0
+        return max(0.0, 1.0 - (distance_m - self.radius_m) / self.radius_m)
+
+
+def add_landmark(sc: Score, lm: Landmark, distance_m: float, total_weight: float) -> Score:
+    """Fold a landmark distance into an existing score as one more weighted field."""
+    sim = lm.similarity(distance_m)
+    num = sum(f.similarity * f.weight for f in sc.fields) + sim * lm.weight
+    den = sum(f.weight for f in sc.fields) + lm.weight
+    fields = [
+        *sc.fields,
+        FieldScore("landmark", f"<{lm.radius_m:.0f} m", f"{distance_m:.0f} m", sim, lm.weight),
+    ]
+    return Score(
+        total=round(num / den, 4),
+        coverage=round(den / (total_weight + lm.weight), 3),
+        fields=fields,
+    )
+
+
 def score(
     photo: HouseAttributes,
     cand: CandidateAttributes,

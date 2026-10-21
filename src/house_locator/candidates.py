@@ -23,7 +23,7 @@ GroupMode = Literal["auto", "never", "always"]
 
 @dataclass(frozen=True)
 class SearchQuery:
-    plot_area: float
+    plot_area: float | None  # None = no area filter (every built parcel is a candidate)
     tolerance: float = 0.2  # fraction of plot_area
     min_building_area: float = 30.0  # m² of hard building required on the property
     group: GroupMode = "auto"
@@ -32,6 +32,8 @@ class SearchQuery:
 
     @property
     def bounds(self) -> tuple[float, float]:
+        if self.plot_area is None:
+            return 0.0, float("inf")
         return self.plot_area * (1 - self.tolerance), self.plot_area * (1 + self.tolerance)
 
 
@@ -66,6 +68,10 @@ def search(store: CommuneStore, query: SearchQuery) -> gpd.GeoDataFrame:
     def empty() -> bool:
         return sum(len(s) for s in stages) == 0
 
+    if query.plot_area is None:
+        # Without a target area, widening and grouping are meaningless.
+        return _finish(stages, parcels)
+
     if query.group == "auto" and empty() and query.widen:
         wlo, whi = (
             query.plot_area * (1 - 2 * query.tolerance),
@@ -79,6 +85,10 @@ def search(store: CommuneStore, query: SearchQuery) -> gpd.GeoDataFrame:
             if query.group == "auto" and not empty():
                 break
 
+    return _finish(stages, parcels)
+
+
+def _finish(stages: list[gpd.GeoDataFrame], parcels: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     out = pd.concat([s for s in stages if len(s)], ignore_index=True) if stages else None
     if out is None or len(out) == 0:
         return gpd.GeoDataFrame(columns=CANDIDATE_COLS, geometry="geometry", crs=parcels.crs)
@@ -160,5 +170,7 @@ def search_groups(
     return out[CANDIDATE_COLS]
 
 
-def _delta_pct(area: pd.Series, target: float) -> pd.Series:
+def _delta_pct(area: pd.Series, target: float | None) -> pd.Series:
+    if target is None:
+        return pd.Series(0.0, index=area.index)
     return ((area - target) / target * 100).round(1)

@@ -57,3 +57,18 @@ def test_score_partial_similarities():
 def test_score_with_nothing_comparable_is_zero_coverage():
     s = score(HouseAttributes(), CandidateAttributes())
     assert s.total == 0.0 and s.coverage == 0.0
+
+
+def test_landmark_boost():
+    from house_locator.scoring import DEFAULT_WEIGHTS, Landmark, add_landmark
+
+    photo = HouseAttributes(storeys=2)
+    cand = CandidateAttributes(storeys=2)
+    base = score(photo, cand)
+    lm = Landmark(48.0, -2.0, radius_m=500, weight=2.0)
+    near = add_landmark(base, lm, 300, sum(DEFAULT_WEIGHTS.values()))
+    far = add_landmark(base, lm, 2000, sum(DEFAULT_WEIGHTS.values()))
+    assert near.total == 1.0
+    assert far.total < near.total
+    assert near.fields[-1].field == "landmark"
+    assert lm.similarity(750) == 0.5
