@@ -16,3 +16,7 @@ data/
 
 # case outputs
 cases/*/crops/
+recon/.venv-vggt/
+recon/vggt-src/
+recon/out/
+recon/subset/
