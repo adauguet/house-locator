@@ -1,12 +1,21 @@
 # house-locator
 
-Find the location of a house in a French commune from photos of the house, using only free open data.
+Find the address of a house from a real-estate listing: the listing gives the commune, the photos
+and often the plot area, but hides the exact address. house-locator narrows it down using only
+free open data.
 
 The approach is a funnel: cheap filters on open geodata shrink the candidate set from the whole
 commune to a few hundred parcels, then visual attributes extracted from the photos and from
 aerial imagery rank them, then a verification step produces a shortlist for a human.
 
 Scope for now: no UI, no street-level imagery, everything free and keyless.
+
+## Intended use
+
+This is meant for house hunters who want to see where a listed property actually is (street,
+neighbours, exposure) before contacting the agency. Use it on photos that were published to sell a
+property, not to find where a person lives. The output is a ranked shortlist of candidate parcels,
+never a certainty, and it should be checked by a human.
 
 ## Data sources (all free, no API key)
 
